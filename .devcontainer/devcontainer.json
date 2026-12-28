@@ -1,0 +1,7 @@
+{
+  "name": "MIDPD",
+  "image": "mcr.microsoft.com/devcontainers/python:3.12",
+  "runArgs": ["--privileged"],
+  "postCreateCommand": "sudo apt-get update && sudo apt-get install -y iproute2 aria2 curl mptcpize && pip install -e '.[test]'",
+  "forwardPorts": [8000]
+}

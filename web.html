@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MIDPD</title>
+<style>
+ body{font:15px system-ui,sans-serif;max-width:860px;margin:24px auto;padding:0 16px}
+ input[type=text]{width:100%;padding:8px;box-sizing:border-box;margin:4px 0}
+ button{padding:6px 14px;margin-right:6px} .card{border:1px solid #ccc;border-radius:8px;padding:12px;margin:12px 0}
+ progress{width:100%;height:14px} canvas{width:100%;height:120px;border:1px solid #eee}
+ .err{color:#b00020}
+</style>
+<h1>MIDPD</h1>
+<form id="f">
+ <input type="text" id="url" placeholder="https://example.com/big-file.iso" required>
+ <input type="text" id="sha" placeholder="SHA-256 (optional)">
+ <div id="ifs"></div>
+ <p><button>Start download</button> <span class="err" id="err"></span></p>
+</form>
+<div id="list"></div>
+<script>
+const $ = s => document.querySelector(s), colors = ['#1565c0','#e65100','#2e7d32','#6a1b9a'];
+const mbit = v => (v * 8 / 1e6).toFixed(1) + ' Mbit/s';
+const el = (tag, text, parent) => { const e = document.createElement(tag); e.textContent = text ?? ''; parent?.append(e); return e; };
+async function api(method, path, body) {
+  const r = await fetch(path, {method, headers: {'Content-Type': 'application/json'}, body: body && JSON.stringify(body)});
+  if (!r.ok) { const d = (await r.json().catch(() => ({}))).detail; throw new Error(typeof d === 'string' ? d : 'request failed (check the link and checksum)'); }
+  return r.status === 204 ? null : r.json();
+}
+async function loadInterfaces() {
+  const list = [{name: 'default', type: 'normal route', up: true}, ...await api('GET', '/interfaces')];
+  for (const i of list) {
+    const label = el('label', '', $('#ifs')), box = el('input', '', label);
+    box.type = 'checkbox'; box.value = i.name; box.checked = i.name === 'default';
+    box.onchange = () => { const all = [...document.querySelectorAll('#ifs input')];
+      if (box.checked) all.forEach(b => { if ((b.value === 'default') !== (box.value === 'default')) b.checked = false; }); };
+    label.append(` ${i.name} (${i.type}${i.up ? '' : ', down'})  `);
+  }
+}
+const cards = {};
+function card(d) {
+  if (cards[d.id]) return cards[d.id];
+  const c = cards[d.id] = {root: el('div'), history: []};
+  c.root.className = 'card'; $('#list').prepend(c.root);
+  el('b', `#${d.id} ${d.output.split('/').pop()}`, c.root);
+  c.bar = el('progress', '', c.root); c.bar.max = 1;
+  c.text = el('div', '', c.root); c.graph = el('canvas', '', c.root); c.graph.width = 800; c.graph.height = 120;
+  for (const [label, run] of [['Pause', () => api('POST', `/downloads/${d.id}/pause`)],
+      ['Resume', () => api('POST', `/downloads/${d.id}/resume`).then(() => watch(d))],
+      ['Remove', () => api('DELETE', `/downloads/${d.id}`).then(() => { c.ws?.close(); c.root.remove(); delete cards[d.id]; })]]) {
+    el('button', label, c.root).onclick = () => run().catch(e => $('#err').textContent = e.message);
+  }
+  return c;
+}
+function draw(c) {
+  const g = c.graph.getContext('2d'); g.clearRect(0, 0, 800, 120);
+  const names = [...new Set(c.history.flatMap(h => Object.keys(h)))];
+  const top = Math.max(1, ...c.history.flatMap(h => Object.values(h)));
+  names.forEach((n, k) => {
+    g.strokeStyle = g.fillStyle = colors[k % colors.length]; g.lineWidth = 2; g.beginPath();
+    c.history.forEach((h, i) => g.lineTo(i * 800 / 119, 110 - (h[n] || 0) / top * 90));
+    g.stroke(); g.fillText(n, 8 + k * 90, 12);
+  });
+}
+function show(c, e) {
+  c.bar.value = e.total_size ? (e.bytes_done || 0) / e.total_size : 0;
+  const links = Object.entries(e.interfaces || {}).map(([n, v]) => `${n}: ${mbit(v.speed)}, ${(v.bytes / 1e6).toFixed(1)} MB`);
+  c.text.textContent = [e.status, `${(c.bar.value * 100).toFixed(1)}%`, ...links, e.steals ? `${e.steals} steals` : '', e.error || ''].filter(Boolean).join(' | ');
+  if (e.status === 'running' && e.interfaces) {
+    c.history.push(Object.fromEntries(Object.entries(e.interfaces).map(([n, v]) => [n, v.speed])));
+    if (c.history.length > 120) c.history.shift(); draw(c);
+  }
+}
+function watch(d) {
+  const c = card(d); c.ws?.close();
+  c.ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/downloads/${d.id}`);
+  c.ws.onmessage = m => show(c, JSON.parse(m.data));
+}
+$('#f').onsubmit = async ev => {
+  ev.preventDefault(); $('#err').textContent = '';
+  try {
+    const interfaces = [...document.querySelectorAll('#ifs input:checked')].map(b => b.value);
+    watch(await api('POST', '/downloads', {url: $('#url').value.trim(), sha256: $('#sha').value.trim() || null, interfaces}));
+  } catch (e) { $('#err').textContent = e.message; }
+};
+loadInterfaces().catch(e => $('#err').textContent = e.message);
+api('GET', '/downloads').then(l => l.reverse().forEach(watch));
+</script>
+</html>

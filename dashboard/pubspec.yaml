@@ -1,0 +1,17 @@
+name: midpd_dashboard
+description: Dashboard for the MIDPD download accelerator
+publish_to: none
+version: 1.0.0
+
+environment:
+  sdk: ">=3.3.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_bloc: ^8.1.3
+  dio: ^5.4.0
+  web_socket_channel: ^2.4.0
+
+flutter:
+  uses-material-design: true
